@@ -4,7 +4,9 @@ import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import "./globals.css";
 
-const defaultUrl = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
+const defaultUrl =
+  process.env.NEXT_PUBLIC_APP_URL ??
+  "https://vn-politician.matsuura-yuki-200095.workers.dev";
 
 export const metadata: Metadata = {
   metadataBase: new URL(defaultUrl),

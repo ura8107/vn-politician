@@ -287,3 +287,9 @@ Use this checklist once:
 - (optional) custom domain attached
 
 After that, future deployments are much simpler.
+## 12. Legacy Vercel project
+
+The repository is still connected to an old Vercel project
+(`vn-politician.vercel.app`). Vercel cannot reach D1, so `vercel.json` makes it
+redirect every path to the Cloudflare Workers URL. To retire it entirely,
+disconnect or delete the project in the Vercel dashboard.
