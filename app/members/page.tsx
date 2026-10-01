@@ -1,40 +1,45 @@
-import { getDB } from "@/lib/d1";
-import { Input } from "@/components/ui/input";
+import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
+import type { Metadata } from "next";
 import Link from "next/link";
+import { DataUnavailable } from "@/components/data-unavailable";
+import { MembersFilters } from "@/components/members-filters";
+import { getDB } from "@/lib/d1";
+import { formatProvince, sortProvinces } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
+export const metadata: Metadata = {
+  title: "Members",
+  description:
+    "Search, sort, and filter all 500 deputies elected to the 16th National Assembly of Vietnam.",
+};
+
 const PAGE_SIZE = 50;
 
-const SORT_OPTIONS = {
-  full_name: "full_name",
-  province_name: "province_name",
-  electoral_unit_number: "electoral_unit_number",
-} as const;
+const SORT_KEYS = ["full_name", "province_name", "electoral_unit_number"] as const;
+const DIRECTIONS = ["asc", "desc"] as const;
 
-const DIRECTION_OPTIONS = {
-  asc: true,
-  desc: false,
-} as const;
-
-type SortKey = keyof typeof SORT_OPTIONS;
-type SortDirection = keyof typeof DIRECTION_OPTIONS;
+type SortKey = (typeof SORT_KEYS)[number];
+type SortDirection = (typeof DIRECTIONS)[number];
 
 type AssemblyMember = {
   id: string;
   full_name: string;
   full_name_ascii: string | null;
   occupation_position: string | null;
+  province_code: number | null;
   province_name: string | null;
   electoral_unit_number: number | null;
   workplace: string | null;
-  nationality: string | null;
+  source_row_number: number | null;
 };
 
 type MembersSearchParams = {
   q?: string;
   sort?: string;
   dir?: string;
+  order?: string;
   province?: string;
   page?: string;
 };
@@ -47,323 +52,277 @@ type MembersQueryState = {
   page: number;
 };
 
-function isSortKey(value: string): value is SortKey {
-  return value in SORT_OPTIONS;
+function isSortKey(value: string | undefined): value is SortKey {
+  return SORT_KEYS.includes(value as SortKey);
 }
 
-function isSortDirection(value: string): value is SortDirection {
-  return value in DIRECTION_OPTIONS;
+function isSortDirection(value: string | undefined): value is SortDirection {
+  return DIRECTIONS.includes(value as SortDirection);
 }
 
 function normalizeMembersQueryState(
   params: MembersSearchParams,
 ): MembersQueryState {
-  const query = params.q?.trim() ?? "";
-  const province = params.province?.trim() ?? "";
-  const sort = params.sort && isSortKey(params.sort) ? params.sort : "full_name";
-  const direction =
-    params.dir && isSortDirection(params.dir) ? params.dir : "asc";
-  const page = Math.max(1, Number.parseInt(params.page ?? "1", 10) || 1);
+  // `order=sort:dir` comes from the filter form when JavaScript is off.
+  const [orderSort, orderDir] = params.order?.split(":") ?? [];
+  const sortParam = params.sort ?? orderSort;
+  const dirParam = params.dir ?? orderDir;
 
   return {
-    query,
-    sort,
-    direction,
-    province,
-    page,
+    query: params.q?.trim() ?? "",
+    province: params.province?.trim() ?? "",
+    sort: isSortKey(sortParam) ? sortParam : "full_name",
+    direction: isSortDirection(dirParam) ? dirParam : "asc",
+    page: Math.max(1, Number.parseInt(params.page ?? "1", 10) || 1),
   };
 }
 
-function buildSearchPattern(query: string) {
-  return query.replaceAll(",", " ").replace(/\s+/g, " ").trim();
+/** Lowercase, strip Vietnamese diacritics, so "ha noi" matches "HÀ NỘI". */
+function fold(value: string) {
+  return value
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase();
 }
 
-const MEMBER_COLUMNS =
-  "id, full_name, full_name_ascii, occupation_position, province_name, electoral_unit_number, workplace, nationality";
+const collator = new Intl.Collator("vi");
 
-function buildSearchClauses(state: MembersQueryState, searchPattern: string) {
-  const clauses: string[] = [];
-  const params: (string | number)[] = [];
-
-  if (state.province) {
-    clauses.push("province_name = ?");
-    params.push(state.province);
-  }
-
-  if (searchPattern) {
-    const like = `%${searchPattern}%`;
-    clauses.push(
-      "(full_name LIKE ? OR full_name_ascii LIKE ? OR province_name LIKE ? OR occupation_position LIKE ?)",
+function compareMembers(sort: SortKey) {
+  const byName = (a: AssemblyMember, b: AssemblyMember) =>
+    collator.compare(a.full_name, b.full_name);
+  const byProvince = (a: AssemblyMember, b: AssemblyMember) =>
+    collator.compare(
+      formatProvince(a.province_name),
+      formatProvince(b.province_name),
     );
-    params.push(like, like, like, like);
-  }
+  const byUnit = (a: AssemblyMember, b: AssemblyMember) =>
+    (a.electoral_unit_number ?? 0) - (b.electoral_unit_number ?? 0);
 
-  const whereClause = clauses.length > 0 ? ` WHERE ${clauses.join(" AND ")}` : "";
-  return { whereClause, params };
+  switch (sort) {
+    case "province_name":
+      return (a: AssemblyMember, b: AssemblyMember) =>
+        byProvince(a, b) || byUnit(a, b) || byName(a, b);
+    case "electoral_unit_number":
+      // The official list order: province code, then electoral unit.
+      return (a: AssemblyMember, b: AssemblyMember) =>
+        (a.source_row_number ?? 0) - (b.source_row_number ?? 0);
+    default:
+      return byName;
+  }
 }
 
-async function getAssemblyMembers(state: MembersQueryState) {
+async function getAllMembers() {
   try {
     const db = await getDB();
-    const searchPattern = buildSearchPattern(state.query);
-    const { whereClause, params } = buildSearchClauses(state, searchPattern);
-    const sortColumn = SORT_OPTIONS[state.sort];
-    const direction = DIRECTION_OPTIONS[state.direction] ? "ASC" : "DESC";
-    const offset = (state.page - 1) * PAGE_SIZE;
-
-    const list = await db
+    const { results } = await db
       .prepare(
-        `SELECT ${MEMBER_COLUMNS} FROM assembly_members${whereClause} ORDER BY ${sortColumn} ${direction} LIMIT ? OFFSET ?`,
+        "SELECT id, full_name, full_name_ascii, occupation_position, province_code, province_name, electoral_unit_number, workplace, source_row_number FROM assembly_members",
       )
-      .bind(...params, PAGE_SIZE, offset)
       .all<AssemblyMember>();
-
-    const countRow = await db
-      .prepare(`SELECT COUNT(*) AS total FROM assembly_members${whereClause}`)
-      .bind(...params)
-      .first<{ total: number }>();
-
-    return {
-      data: list.results ?? [],
-      total: countRow?.total ?? 0,
-      error: null as string | null,
-    };
+    return results ?? [];
   } catch (e) {
-    return {
-      data: [],
-      total: 0,
-      error: e instanceof Error ? e.message : String(e),
-    };
+    console.error("Failed to load assembly members", e);
+    return null;
   }
 }
 
-async function getProvinceOptions() {
-  try {
-    const db = await getDB();
-    const rows = await db
-      .prepare(
-        "SELECT DISTINCT province_name FROM assembly_members WHERE province_name IS NOT NULL AND province_name != '' ORDER BY province_name ASC",
-      )
-      .all<{ province_name: string }>();
+// The whole table is 500 rows, so filtering and sorting happen here rather
+// than in SQL: SQLite's LIKE is only case-insensitive for ASCII and cannot
+// ignore Vietnamese diacritics.
+function selectMembers(members: AssemblyMember[], state: MembersQueryState) {
+  const terms = fold(state.query).split(/[\s,]+/).filter(Boolean);
+  const filtered = members.filter((member) => {
+    if (state.province && member.province_name !== state.province) {
+      return false;
+    }
+    if (terms.length === 0) return true;
+    const haystack = fold(
+      [
+        member.full_name,
+        member.province_name,
+        member.occupation_position,
+        member.workplace,
+      ]
+        .filter(Boolean)
+        .join(" "),
+    );
+    return terms.every((term) => haystack.includes(term));
+  });
 
-    return (rows.results ?? []).map((row) => row.province_name);
-  } catch {
-    return [];
-  }
+  const compare = compareMembers(state.sort);
+  const sign = state.direction === "asc" ? 1 : -1;
+  filtered.sort((a, b) => sign * compare(a, b));
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const page = Math.min(state.page, totalPages);
+  return {
+    total: filtered.length,
+    page,
+    totalPages,
+    data: filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+  };
 }
 
-function buildPageHref(state: MembersQueryState, page: number) {
+function buildHref(
+  state: MembersQueryState,
+  overrides: Partial<MembersQueryState>,
+) {
+  const next = { ...state, ...overrides };
   const params = new URLSearchParams();
-  if (state.query) params.set("q", state.query);
-  if (state.province) params.set("province", state.province);
-  if (state.sort !== "full_name") params.set("sort", state.sort);
-  if (state.direction !== "asc") params.set("dir", state.direction);
-  if (page > 1) params.set("page", String(page));
+  if (next.query) params.set("q", next.query);
+  if (next.province) params.set("province", next.province);
+  if (next.sort !== "full_name") params.set("sort", next.sort);
+  if (next.direction !== "asc") params.set("dir", next.direction);
+  if (next.page > 1) params.set("page", String(next.page));
   const query = params.toString();
   return query ? `/members?${query}` : "/members";
 }
 
-function EmptyState() {
-  return (
-    <div className="rounded-3xl border border-dashed border-foreground/20 bg-background/70 p-8">
-      <h2 className="text-2xl font-semibold">No members found</h2>
-      <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">
-        The database is empty. Follow the import guide to create the table in
-        Cloudflare D1 and load the 500 deputies from the archived official
-        list.
-      </p>
-      <div className="mt-6 flex flex-wrap gap-3">
-        <Link
-          href="/members"
-          className="rounded-full bg-foreground px-4 py-2 text-sm font-medium text-background"
-        >
-          Reset filters
-        </Link>
-        <Link
-          href="/members/json"
-          className="rounded-full border border-foreground/20 px-4 py-2 text-sm font-medium"
-        >
-          Open JSON view
-        </Link>
-      </div>
-    </div>
-  );
-}
-
-function NoResultsState({ state }: { state: MembersQueryState }) {
-  const hasFilters = Boolean(state.query || state.province);
-
-  return (
-    <div className="rounded-3xl border border-dashed border-foreground/20 bg-background/70 p-8">
-      <h2 className="text-2xl font-semibold">No matching members found</h2>
-      <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">
-        {hasFilters
-          ? "Try a different keyword or province. The current filters returned zero records."
-          : "No results were returned for this view."}
-      </p>
-      <div className="mt-6 flex flex-wrap gap-3">
-        <Link
-          href="/members"
-          className="rounded-full bg-foreground px-4 py-2 text-sm font-medium text-background"
-        >
-          Reset filters
-        </Link>
-        <Link
-          href="/members/json"
-          className="rounded-full border border-foreground/20 px-4 py-2 text-sm font-medium"
-        >
-          Open JSON view
-        </Link>
-      </div>
-    </div>
-  );
-}
-
-function Controls({
-  state,
-  provinces,
-}: {
-  state: MembersQueryState;
-  provinces: string[];
-}) {
-  return (
-    <form
-      method="GET"
-      className="grid gap-4 border-b border-black/5 px-6 py-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1.1fr)_220px_160px_auto]"
-    >
-      <div className="grid gap-2">
-        <label
-          htmlFor="q"
-          className="text-xs font-semibold uppercase tracking-[0.2em] text-stone-500"
-        >
-          Search
-        </label>
-        <Input
-          id="q"
-          name="q"
-          defaultValue={state.query}
-          placeholder="Name, province, or position"
-          className="h-11 rounded-2xl border-black/10 bg-white"
-        />
-      </div>
-
-      <div className="grid gap-2">
-        <label
-          htmlFor="province"
-          className="text-xs font-semibold uppercase tracking-[0.2em] text-stone-500"
-        >
-          Province
-        </label>
-        <select
-          id="province"
-          name="province"
-          defaultValue={state.province}
-          className="h-11 rounded-2xl border border-black/10 bg-white px-3 text-sm shadow-sm outline-none transition focus:border-emerald-700"
-        >
-          <option value="">All provinces</option>
-          {provinces.map((province) => (
-            <option key={province} value={province}>
-              {province}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div className="grid gap-2">
-        <label
-          htmlFor="sort"
-          className="text-xs font-semibold uppercase tracking-[0.2em] text-stone-500"
-        >
-          Sort by
-        </label>
-        <select
-          id="sort"
-          name="sort"
-          defaultValue={state.sort}
-          className="h-11 rounded-2xl border border-black/10 bg-white px-3 text-sm shadow-sm outline-none transition focus:border-emerald-700"
-        >
-          <option value="full_name">Name</option>
-          <option value="province_name">Province</option>
-          <option value="electoral_unit_number">Electoral unit</option>
-        </select>
-      </div>
-
-      <div className="grid gap-2">
-        <label
-          htmlFor="dir"
-          className="text-xs font-semibold uppercase tracking-[0.2em] text-stone-500"
-        >
-          Direction
-        </label>
-        <select
-          id="dir"
-          name="dir"
-          defaultValue={state.direction}
-          className="h-11 rounded-2xl border border-black/10 bg-white px-3 text-sm shadow-sm outline-none transition focus:border-emerald-700"
-        >
-          <option value="asc">Ascending</option>
-          <option value="desc">Descending</option>
-        </select>
-      </div>
-
-      <div className="flex items-end gap-3">
-        <button
-          type="submit"
-          className="inline-flex h-11 items-center justify-center rounded-full bg-emerald-900 px-5 text-sm font-medium text-emerald-50"
-        >
-          Apply
-        </button>
-        <Link
-          href="/members"
-          className="inline-flex h-11 items-center justify-center rounded-full border border-black/10 px-5 text-sm font-medium"
-        >
-          Reset
-        </Link>
-      </div>
-    </form>
-  );
+/** Page numbers with ellipses, e.g. 1 … 4 5 [6] 7 8 … 10 */
+function pageItems(current: number, total: number): (number | "…")[] {
+  const pages = new Set([1, total, current - 1, current, current + 1]);
+  if (current <= 3) [2, 3, 4].forEach((p) => pages.add(p));
+  if (current >= total - 2) [total - 3, total - 2, total - 1].forEach((p) => pages.add(p));
+  const sorted = [...pages].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
+  const items: (number | "…")[] = [];
+  sorted.forEach((p, index) => {
+    if (index > 0 && p - sorted[index - 1] > 1) items.push("…");
+    items.push(p);
+  });
+  return items;
 }
 
 function Pagination({
   state,
-  total,
+  page,
+  totalPages,
 }: {
   state: MembersQueryState;
-  total: number;
+  page: number;
+  totalPages: number;
 }) {
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const currentPage = Math.min(state.page, totalPages);
+  if (totalPages <= 1) return null;
+  const linkClass =
+    "inline-flex h-9 min-w-9 items-center justify-center rounded-full px-3 text-sm";
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 border-t border-black/5 px-6 py-4 text-sm">
-      <p className="text-muted-foreground">
-        {total.toLocaleString()} result{total === 1 ? "" : "s"} · page{" "}
-        {currentPage} of {totalPages}
+    <nav
+      aria-label="Pagination"
+      className="flex flex-wrap items-center justify-center gap-1 border-t border-border px-4 py-4 sm:justify-between sm:px-6"
+    >
+      <p className="hidden text-sm text-muted-foreground sm:block">
+        Page {page} of {totalPages}
       </p>
-      <div className="flex items-center gap-3">
-        {currentPage > 1 ? (
+      <div className="flex flex-wrap items-center justify-center gap-1">
+        {page > 1 ? (
           <Link
-            href={buildPageHref(state, currentPage - 1)}
-            className="rounded-full border border-black/10 bg-white px-4 py-2 font-medium"
+            href={buildHref(state, { page: page - 1 })}
+            className={cn(linkClass, "hover:bg-muted")}
+            aria-label="Previous page"
           >
-            ← Previous
+            ←
           </Link>
-        ) : (
-          <span className="px-4 py-2 text-muted-foreground">← Previous</span>
+        ) : null}
+        {pageItems(page, totalPages).map((item, index) =>
+          item === "…" ? (
+            <span key={`gap-${index}`} className={cn(linkClass, "text-muted-foreground")}>
+              …
+            </span>
+          ) : (
+            <Link
+              key={item}
+              href={buildHref(state, { page: item })}
+              aria-current={item === page ? "page" : undefined}
+              className={cn(
+                linkClass,
+                item === page
+                  ? "bg-brand font-semibold text-brand-foreground"
+                  : "hover:bg-muted",
+              )}
+            >
+              {item}
+            </Link>
+          ),
         )}
-        {currentPage < totalPages ? (
+        {page < totalPages ? (
           <Link
-            href={buildPageHref(state, currentPage + 1)}
-            className="rounded-full border border-black/10 bg-white px-4 py-2 font-medium"
+            href={buildHref(state, { page: page + 1 })}
+            className={cn(linkClass, "hover:bg-muted")}
+            aria-label="Next page"
           >
-            Next →
+            →
           </Link>
-        ) : (
-          <span className="px-4 py-2 text-muted-foreground">Next →</span>
+        ) : null}
+      </div>
+    </nav>
+  );
+}
+
+function SortHeader({
+  state,
+  sort,
+  label,
+}: {
+  state: MembersQueryState;
+  sort: SortKey;
+  label: string;
+}) {
+  const active = state.sort === sort;
+  const nextDirection: SortDirection =
+    active && state.direction === "asc" ? "desc" : "asc";
+  const Icon = !active ? ArrowUpDown : state.direction === "asc" ? ArrowUp : ArrowDown;
+
+  return (
+    <th
+      scope="col"
+      aria-sort={
+        active ? (state.direction === "asc" ? "ascending" : "descending") : "none"
+      }
+      className="px-6 py-3 font-medium"
+    >
+      <Link
+        href={buildHref(state, { sort, direction: nextDirection, page: 1 })}
+        className={cn(
+          "inline-flex items-center gap-1.5 hover:text-foreground",
+          active && "text-foreground",
         )}
+      >
+        {label}
+        <Icon size={14} aria-hidden className={active ? "" : "opacity-50"} />
+      </Link>
+    </th>
+  );
+}
+
+function NoResults() {
+  return (
+    <div className="p-6">
+      <div className="rounded-3xl border border-dashed border-border p-6 sm:p-8">
+        <h2 className="text-xl font-semibold">No matching members</h2>
+        <p className="mt-3 text-sm leading-6 text-muted-foreground">
+          Try a different keyword or province. Searching works with or without
+          Vietnamese diacritics (e.g. &ldquo;ha noi&rdquo;).
+        </p>
+        <Link
+          href="/members"
+          className="mt-6 inline-flex rounded-full bg-brand px-4 py-2 text-sm font-medium text-brand-foreground hover:bg-brand/90"
+        >
+          Reset filters
+        </Link>
       </div>
     </div>
   );
+}
+
+function memberLocation(member: AssemblyMember) {
+  return [
+    formatProvince(member.province_name),
+    member.electoral_unit_number ? `Unit ${member.electoral_unit_number}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export default async function MembersPage({
@@ -372,117 +331,127 @@ export default async function MembersPage({
   searchParams: Promise<MembersSearchParams>;
 }) {
   const state = normalizeMembersQueryState(await searchParams);
-  const [{ data, error, total }, provinces] = await Promise.all([
-    getAssemblyMembers(state),
-    getProvinceOptions(),
-  ]);
-  const isFiltered = Boolean(state.query || state.province);
+  const members = await getAllMembers();
+
+  const provinces = members
+    ? sortProvinces([
+        ...new Set(
+          members
+            .map((member) => member.province_name)
+            .filter((name): name is string => Boolean(name)),
+        ),
+      ])
+    : [];
+  const result = members ? selectMembers(members, state) : null;
 
   return (
-    <main className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(205,252,239,0.8),_transparent_45%),linear-gradient(180deg,_#fbf8ef_0%,_#f5efe4_100%)] text-foreground">
-      <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col gap-10 px-6 py-12">
-        <header className="grid gap-5 lg:grid-cols-[1.4fr_0.8fr]">
-          <div className="rounded-[2rem] border border-black/5 bg-white/85 p-8 shadow-sm backdrop-blur">
-            <p className="text-sm uppercase tracking-[0.3em] text-emerald-800/70">
-              Term 16 · 2026–2031
-            </p>
-            <h1 className="mt-4 text-4xl font-semibold leading-tight">
-              National Assembly members
-            </h1>
-            <p className="mt-4 max-w-2xl text-sm leading-6 text-muted-foreground">
-              Search, sort, and filter all 500 deputies elected to the 16th
-              National Assembly of Vietnam. Select a name to open the full
-              profile.
-            </p>
-            <div className="mt-6 flex flex-wrap gap-3">
-              <Link
-                href="/members/json"
-                className="rounded-full bg-emerald-900 px-4 py-2 text-sm font-medium text-emerald-50"
-              >
-                Raw data (JSON)
-              </Link>
-              <Link
-                href="/"
-                className="rounded-full border border-black/10 px-4 py-2 text-sm font-medium"
-              >
-                Home
-              </Link>
-            </div>
-          </div>
-
-          <div className="rounded-[2rem] border border-black/5 bg-emerald-950 p-8 text-emerald-50 shadow-sm">
-            <p className="text-sm uppercase tracking-[0.3em] text-emerald-200/80">
-              Members
-            </p>
-            <dl className="mt-5 grid gap-4">
-              <div>
-                <dt className="text-sm text-emerald-200/70">Matching results</dt>
-                <dd className="mt-1 text-4xl font-semibold">{total ?? 0}</dd>
-              </div>
-              <div>
-                <dt className="text-sm text-emerald-200/70">Provinces</dt>
-                <dd className="mt-1 text-sm leading-6">
-                  {provinces.length} provinces & cities
-                </dd>
-              </div>
-              <div>
-                <dt className="text-sm text-emerald-200/70">Source</dt>
-                <dd className="mt-1 text-sm leading-6">
-                  Official list · 232/NQ-HĐBCQG
-                </dd>
-              </div>
-            </dl>
-          </div>
+    <main className="page-surface min-h-screen">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 py-8 sm:px-6 sm:py-12">
+        <header>
+          <p className="text-xs font-semibold uppercase tracking-[0.3em] text-brand/80">
+            Term 16 · 2026–2031
+          </p>
+          <h1 className="mt-3 text-3xl font-semibold leading-tight sm:text-4xl">
+            National Assembly members
+          </h1>
+          <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">
+            Search, sort, and filter all 500 deputies elected to the 16th
+            National Assembly of Vietnam, from the official list
+            (232/NQ-HĐBCQG). Select a name to open the full profile.
+          </p>
         </header>
 
-        {error ? (
-          <pre className="overflow-x-auto rounded-3xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">
-            {error}
-          </pre>
-        ) : total === 0 && !isFiltered ? (
-          <EmptyState />
+        {!result ? (
+          <DataUnavailable retryHref={buildHref(state, {})} />
         ) : (
-          <section className="overflow-hidden rounded-[2rem] border border-black/5 bg-white/85 shadow-sm backdrop-blur">
-            <Controls state={state} provinces={provinces} />
-            {!data || data.length === 0 ? (
-              <div className="p-6">
-                <NoResultsState state={state} />
-              </div>
+          <section className="overflow-hidden rounded-3xl border border-border bg-card/85 shadow-sm backdrop-blur">
+            <MembersFilters
+              query={state.query}
+              province={state.province}
+              order={`${state.sort}:${state.direction}`}
+              provinces={provinces.map((value) => ({
+                value,
+                label: formatProvince(value),
+              }))}
+            />
+
+            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border px-4 py-3 sm:px-6">
+              <p className="text-sm text-muted-foreground">
+                <span className="font-semibold text-foreground">
+                  {result.total}
+                </span>{" "}
+                {result.total === 1 ? "deputy" : "deputies"}
+                {state.province ? ` in ${formatProvince(state.province)}` : ""}
+                {state.query ? ` matching “${state.query}”` : ""}
+                {result.total > PAGE_SIZE
+                  ? ` · showing ${(result.page - 1) * PAGE_SIZE + 1}–${
+                      (result.page - 1) * PAGE_SIZE + result.data.length
+                    }`
+                  : ""}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {provinces.length} provinces &amp; cities
+              </p>
+            </div>
+
+            {result.data.length === 0 ? (
+              <NoResults />
             ) : (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/5 px-6 py-4">
-                  <div>
-                    <h2 className="text-lg font-semibold">Deputies</h2>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      Showing {data.length} of {total} matching result
-                      {total === 1 ? "" : "s"}.
-                    </p>
-                  </div>
-                  <Link
-                    href={buildPageHref(state, 1)}
-                    className="rounded-full border border-black/10 bg-white px-4 py-2 text-sm font-medium"
-                  >
-                    Jump to page 1
-                  </Link>
-                </div>
-                <div className="overflow-x-auto">
+                {/* Phones: one card per deputy. */}
+                <ul className="divide-y divide-border md:hidden">
+                  {result.data.map((member) => (
+                    <li key={member.id}>
+                      <Link
+                        href={`/members/${member.id}`}
+                        className="block px-4 py-4 hover:bg-muted/50"
+                      >
+                        <span className="font-medium text-brand">
+                          {member.full_name}
+                        </span>
+                        <span className="mt-0.5 block text-xs text-muted-foreground">
+                          {memberLocation(member)}
+                        </span>
+                        {member.occupation_position ? (
+                          <span className="mt-2 line-clamp-2 block text-sm leading-6">
+                            {member.occupation_position}
+                          </span>
+                        ) : null}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+
+                {/* Tablets and up: sortable table. */}
+                <div className="hidden overflow-x-auto md:block">
                   <table className="min-w-full text-left text-sm">
-                    <thead className="bg-stone-100/80 text-stone-600">
+                    <thead className="bg-muted/70 text-muted-foreground">
                       <tr>
-                        <th className="px-6 py-3 font-medium">Name</th>
-                        <th className="px-6 py-3 font-medium">Province</th>
-                        <th className="px-6 py-3 font-medium">Electoral unit</th>
-                        <th className="px-6 py-3 font-medium">Position</th>
-                        <th className="px-6 py-3 font-medium">Workplace</th>
+                        <SortHeader state={state} sort="full_name" label="Name" />
+                        <SortHeader state={state} sort="province_name" label="Province" />
+                        <SortHeader
+                          state={state}
+                          sort="electoral_unit_number"
+                          label="Unit"
+                        />
+                        <th scope="col" className="px-6 py-3 font-medium">
+                          Position
+                        </th>
+                        <th scope="col" className="px-6 py-3 font-medium">
+                          Workplace
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
-                      {data.map((member) => (
-                        <tr key={member.id} className="border-t border-black/5">
+                      {result.data.map((member) => (
+                        <tr
+                          key={member.id}
+                          className="border-t border-border align-top hover:bg-muted/40"
+                        >
                           <td className="px-6 py-4">
                             <Link
                               href={`/members/${member.id}`}
-                              className="font-medium text-emerald-950 hover:underline"
+                              className="font-medium text-brand hover:underline"
                             >
                               {member.full_name}
                             </Link>
@@ -492,24 +461,33 @@ export default async function MembersPage({
                               </span>
                             ) : null}
                           </td>
-                          <td className="px-6 py-4">
-                            {member.province_name || "-"}
+                          <td className="whitespace-nowrap px-6 py-4">
+                            {formatProvince(member.province_name) || "—"}
+                          </td>
+                          <td className="px-6 py-4 tabular-nums">
+                            {member.electoral_unit_number || "—"}
                           </td>
                           <td className="px-6 py-4">
-                            {member.electoral_unit_number || "-"}
+                            <span className="line-clamp-3">
+                              {member.occupation_position || "—"}
+                            </span>
                           </td>
                           <td className="px-6 py-4">
-                            {member.occupation_position || "-"}
-                          </td>
-                          <td className="px-6 py-4">
-                            {member.workplace || member.nationality || "-"}
+                            <span className="line-clamp-2">
+                              {member.workplace || "—"}
+                            </span>
                           </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-                <Pagination state={state} total={total} />
+
+                <Pagination
+                  state={state}
+                  page={result.page}
+                  totalPages={result.totalPages}
+                />
               </>
             )}
           </section>

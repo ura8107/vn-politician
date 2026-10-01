@@ -5,8 +5,8 @@ const SOURCE_URL =
 
 export function SiteFooter() {
   return (
-    <footer className="border-t border-black/10 bg-[#f8f3e8]">
-      <div className="mx-auto grid w-full max-w-6xl gap-8 px-6 py-12 md:grid-cols-[1.4fr_1fr_1fr]">
+    <footer className="border-t border-border bg-muted/40">
+      <div className="mx-auto grid w-full max-w-6xl gap-8 px-4 py-12 sm:px-6 md:grid-cols-[1.4fr_1fr_1fr]">
         <div>
           <p className="text-sm font-semibold">
             Vietnam National Assembly — Term 16
@@ -63,7 +63,7 @@ export function SiteFooter() {
           </p>
         </div>
       </div>
-      <div className="border-t border-black/10 py-4 text-center text-xs text-muted-foreground">
+      <div className="border-t border-border py-4 text-center text-xs text-muted-foreground">
         Data source: Hội đồng bầu cử quốc gia (National Election Council of
         Vietnam)
       </div>

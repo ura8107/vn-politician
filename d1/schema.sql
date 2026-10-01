@@ -26,6 +26,7 @@ create table if not exists assembly_members (
   residence text,
   general_education text,
   professional_qualification text,
+  academic_title text,
   political_theory text,
   foreign_language text,
   occupation_position text,

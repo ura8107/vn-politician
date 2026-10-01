@@ -1,4 +1,5 @@
 import { getDB } from "@/lib/d1";
+import { formatProvinceFull } from "@/lib/format";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -20,6 +21,7 @@ const PROFILE_FIELDS: Array<[string, keyof MemberProfile]> = [
   ["Residence", "residence"],
   ["General education", "general_education"],
   ["Professional qualification", "professional_qualification"],
+  ["Academic title / degree", "academic_title"],
   ["Political theory", "political_theory"],
   ["Foreign language", "foreign_language"],
   ["Occupation & position", "occupation_position"],
@@ -32,19 +34,14 @@ const PROFILE_FIELDS: Array<[string, keyof MemberProfile]> = [
   ["Source row", "source_row_number"],
 ];
 
+// Database errors propagate to app/error.tsx; only a missing row is a 404.
 async function getMember(id: string) {
-  try {
-    const db = await getDB();
-    const member = await db
-      .prepare(
-        "SELECT * FROM assembly_members WHERE id = ?1 LIMIT 1",
-      )
-      .bind(id)
-      .first<MemberProfile>();
-    return member ?? null;
-  } catch {
-    return null;
-  }
+  const db = await getDB();
+  const member = await db
+    .prepare("SELECT * FROM assembly_members WHERE id = ?1 LIMIT 1")
+    .bind(id)
+    .first<MemberProfile>();
+  return member ?? null;
 }
 
 export default async function MemberPage({
@@ -60,34 +57,37 @@ export default async function MemberPage({
   }
 
   return (
-    <main className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(220,252,231,0.7),_transparent_40%),linear-gradient(180deg,_#fbf8ef_0%,_#f5efe4_100%)]">
-      <div className="mx-auto w-full max-w-4xl px-6 py-12">
+    <main className="page-surface min-h-screen">
+      <div className="mx-auto w-full max-w-4xl px-4 py-8 sm:px-6 sm:py-12">
         <Link
           href="/members"
-          className="text-sm font-medium text-emerald-900 hover:underline"
+          className="text-sm font-medium text-brand hover:underline"
         >
           ← Back to members
         </Link>
 
-        <div className="mt-6 rounded-[2rem] border border-black/5 bg-emerald-950 p-8 text-emerald-50 shadow-sm">
+        <div className="mt-6 rounded-3xl border border-black/5 bg-emerald-950 p-6 text-emerald-50 shadow-sm sm:p-8 dark:border-emerald-800/60">
           <p className="text-sm uppercase tracking-[0.3em] text-emerald-200/80">
             Deputy · Term 16 {member.term_label ? `· ${member.term_label}` : ""}
           </p>
-          <h1 className="mt-3 text-4xl font-semibold leading-tight">
+          <h1 className="mt-3 text-3xl font-semibold leading-tight sm:text-4xl">
             {member.full_name}
           </h1>
           <p className="mt-3 text-sm leading-6 text-emerald-100/90">
-            {[member.province_name, member.occupation_position]
+            {[formatProvinceFull(member.province_name as string | null), member.occupation_position]
               .filter(Boolean)
               .join(" · ") ||
               "Elected to the 16th National Assembly of Vietnam"}
           </p>
         </div>
 
-        <div className="mt-8 overflow-hidden rounded-[2rem] border border-black/5 bg-white/85 shadow-sm">
-          <dl className="divide-y divide-black/5">
+        <div className="mt-8 overflow-hidden rounded-3xl border border-border bg-card/85 shadow-sm">
+          <dl className="divide-y divide-border">
             {PROFILE_FIELDS.map(([label, key]) => {
-              const value = member[key];
+              const value =
+                key === "province_name"
+                  ? formatProvinceFull(member[key] as string | null)
+                  : member[key];
               const display =
                 value === null || value === undefined || value === ""
                   ? "—"
@@ -95,9 +95,9 @@ export default async function MemberPage({
               return (
                 <div
                   key={key}
-                  className="grid gap-1 px-6 py-4 sm:grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)] sm:gap-6"
+                  className="grid gap-1 px-4 py-4 sm:px-6 sm:grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)] sm:gap-6"
                 >
-                  <dt className="text-sm font-medium text-stone-500">
+                  <dt className="text-sm font-medium text-muted-foreground">
                     {label}
                   </dt>
                   <dd className="text-sm leading-6">{display}</dd>
@@ -110,13 +110,13 @@ export default async function MemberPage({
         <div className="mt-6 flex flex-wrap gap-3">
           <Link
             href="/members"
-            className="rounded-full bg-emerald-950 px-4 py-2 text-sm font-medium text-emerald-50 hover:bg-emerald-900"
+            className="rounded-full bg-brand px-4 py-2 text-sm font-medium text-brand-foreground hover:bg-brand/90"
           >
             Browse all members
           </Link>
           <Link
             href="/members/json"
-            className="rounded-full border border-black/10 bg-white/80 px-4 py-2 text-sm font-medium"
+            className="rounded-full border border-border bg-card/80 px-4 py-2 text-sm font-medium hover:bg-muted"
           >
             Raw data (JSON)
           </Link>

@@ -52,14 +52,14 @@ export default async function Home() {
   const stats = await getStats();
 
   return (
-    <main className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(220,252,231,0.85),_transparent_38%),linear-gradient(180deg,_#faf7f0_0%,_#f0eadf_100%)]">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-16 px-6 py-14">
+    <main className="page-surface min-h-screen">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-12 px-4 py-10 sm:gap-16 sm:px-6 sm:py-14">
         <section className="grid gap-10 lg:grid-cols-[1.25fr_0.75fr]">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.3em] text-emerald-800/70">
+            <p className="text-xs font-semibold uppercase tracking-[0.3em] text-brand/80">
               Vietnam · Quốc hội khóa XVI
             </p>
-            <h1 className="mt-4 text-4xl font-semibold leading-tight md:text-5xl">
+            <h1 className="mt-4 text-3xl font-semibold leading-tight sm:text-4xl md:text-5xl">
               The elected members of the 16th National Assembly of Vietnam
             </h1>
             <p className="mt-5 max-w-2xl text-base leading-7 text-muted-foreground">
@@ -77,11 +77,11 @@ export default async function Home() {
               <Input
                 name="q"
                 placeholder="Search a name, province, or position…"
-                className="h-12 rounded-2xl border-black/10 bg-white text-sm"
+                className="h-12 rounded-2xl bg-card text-sm"
               />
               <button
                 type="submit"
-                className="h-12 rounded-2xl bg-emerald-950 px-6 text-sm font-medium text-emerald-50 transition-colors hover:bg-emerald-900"
+                className="h-12 rounded-2xl bg-brand px-6 text-sm font-medium text-brand-foreground transition-colors hover:bg-brand/90"
               >
                 Search
               </button>
@@ -90,20 +90,20 @@ export default async function Home() {
             <div className="mt-6 flex flex-wrap gap-3">
               <Link
                 href="/members"
-                className="rounded-full border border-black/10 bg-white/80 px-4 py-2 text-sm font-medium"
+                className="rounded-full border border-border bg-card/80 px-4 py-2 text-sm font-medium hover:bg-muted"
               >
                 Browse all members
               </Link>
               <Link
                 href="/members/json"
-                className="rounded-full border border-black/10 bg-white/80 px-4 py-2 text-sm font-medium"
+                className="rounded-full border border-border bg-card/80 px-4 py-2 text-sm font-medium hover:bg-muted"
               >
                 Raw data (JSON)
               </Link>
             </div>
           </div>
 
-          <aside className="rounded-[2rem] border border-black/5 bg-emerald-950 p-8 text-emerald-50 shadow-sm">
+          <aside className="rounded-3xl border border-black/5 bg-emerald-950 p-6 text-emerald-50 shadow-sm sm:p-8 dark:border-emerald-800/60">
             <p className="text-sm uppercase tracking-[0.3em] text-emerald-200/80">
               Database
             </p>
@@ -130,23 +130,23 @@ export default async function Home() {
             <Link
               key={feature.title}
               href={feature.href}
-              className="group rounded-3xl border border-black/5 bg-white/85 p-7 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+              className="group rounded-3xl border border-border bg-card/85 p-6 shadow-sm sm:p-7 transition hover:-translate-y-0.5 hover:shadow-md"
             >
               <h2 className="text-lg font-semibold">{feature.title}</h2>
               <p className="mt-3 text-sm leading-6 text-muted-foreground">
                 {feature.description}
               </p>
-              <span className="mt-5 inline-block text-sm font-medium text-emerald-900 group-hover:underline">
+              <span className="mt-5 inline-block text-sm font-medium text-brand group-hover:underline">
                 {feature.label} →
               </span>
             </Link>
           ))}
         </section>
 
-        <section className="rounded-[2rem] border border-black/5 bg-white/85 p-8 shadow-sm">
+        <section className="rounded-3xl border border-border bg-card/85 p-6 shadow-sm sm:p-8">
           <div className="grid gap-8 lg:grid-cols-[1fr_1fr]">
             <div>
-              <p className="text-sm uppercase tracking-[0.3em] text-emerald-800/70">
+              <p className="text-sm uppercase tracking-[0.3em] text-brand/80">
                 About the data
               </p>
               <h2 className="mt-3 text-2xl font-semibold">A trusted, official source</h2>
@@ -165,17 +165,17 @@ export default async function Home() {
             <div className="flex flex-col gap-4">
               <Link
                 href="/members"
-                className="rounded-2xl border border-black/10 bg-stone-50 p-5 text-sm font-medium transition hover:border-emerald-800 hover:bg-emerald-50"
+                className="rounded-2xl border border-border bg-muted/50 p-5 text-sm font-medium transition hover:border-brand hover:bg-muted"
               >
                 Browse 500 deputies →
               </Link>
               <Link
                 href="/members/json"
-                className="rounded-2xl border border-black/10 bg-stone-50 p-5 text-sm font-medium transition hover:border-emerald-800 hover:bg-emerald-50"
+                className="rounded-2xl border border-border bg-muted/50 p-5 text-sm font-medium transition hover:border-brand hover:bg-muted"
               >
                 Download raw data (JSON) →
               </Link>
-              <div className="rounded-2xl border border-black/10 bg-stone-50 p-5 text-sm leading-6 text-muted-foreground">
+              <div className="rounded-2xl border border-border bg-muted/50 p-5 text-sm leading-6 text-muted-foreground">
                 <span className="font-medium text-foreground">Disclaimer: </span>
                 This is an independent informational site and is not affiliated
                 with the National Assembly of Vietnam or any government body.

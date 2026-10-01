@@ -5,9 +5,9 @@ Usage:
   python3 scripts/build_d1_seed.py
 
 Reads the CSV produced by scripts/extract_assembly_members.py and emits a
-single SQL file of batched INSERT statements. Each row gets a generated UUID
-so the output is deterministic-looking but rows are independent of any
-external service.
+single SQL file of batched INSERT statements. Row IDs are kept stable across
+re-extractions via data/import/member_ids.csv (keyed by source_row_number), so
+profile URLs do not change; new rows get a fresh UUID that is recorded there.
 """
 
 import csv
@@ -16,6 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CSV_PATH = ROOT / "data" / "import" / "assembly_members.csv"
+IDS_PATH = ROOT / "data" / "import" / "member_ids.csv"
 OUTPUT_PATH = ROOT / "d1" / "seed.sql"
 
 COLUMNS = [
@@ -38,6 +39,7 @@ COLUMNS = [
     "residence",
     "general_education",
     "professional_qualification",
+    "academic_title",
     "political_theory",
     "foreign_language",
     "occupation_position",
@@ -68,8 +70,24 @@ def sql_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def build_row(row: dict) -> str:
-    id_value = "'" + str(uuid.uuid4()) + "'"
+def load_ids() -> dict[str, str]:
+    if not IDS_PATH.exists():
+        return {}
+    with IDS_PATH.open(newline="", encoding="utf-8") as fh:
+        return {row["source_row_number"]: row["id"] for row in csv.DictReader(fh)}
+
+
+def save_ids(ids: dict[str, str]) -> None:
+    with IDS_PATH.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["source_row_number", "id"])
+        for key in sorted(ids, key=int):
+            writer.writerow([key, ids[key]])
+
+
+def build_row(row: dict, ids: dict[str, str]) -> str:
+    member_id = ids.setdefault(row["source_row_number"], str(uuid.uuid4()))
+    id_value = "'" + member_id + "'"
     values = [id_value]
     for col in COLUMNS:
         raw = row.get(col, "")
@@ -94,7 +112,9 @@ def main() -> None:
 
     with CSV_PATH.open(newline="", encoding="utf-8") as fh:
         reader = csv.DictReader(fh)
-        rows = [build_row(row) for row in reader]
+        ids = load_ids()
+        rows = [build_row(row, ids) for row in reader]
+    save_ids(ids)
 
     if not rows:
         raise SystemExit("CSV has no data rows")

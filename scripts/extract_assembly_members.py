@@ -16,6 +16,14 @@ from pathlib import Path
 
 NS = {"x": "http://www.w3.org/1999/xhtml"}
 
+# Extent of a table header around its "TT" cell, in PDF points.
+HEADER_ABOVE = 48
+HEADER_BELOW = 50
+# Lines inside a cell are ~16pt apart; a larger vertical gap starts a new cell.
+CELL_GAP = 24
+# Text starting within this distance of the header continues the previous page.
+CONTINUATION_MARGIN = 25
+
 COLUMN_SPECS = [
     ("full_name", 55, 140),
     ("birth_date_text", 140, 215),
@@ -26,8 +34,11 @@ COLUMN_SPECS = [
     ("home_town", 395, 472),
     ("residence", 472, 545),
     ("general_education", 545, 590),
-    ("professional_qualification", 590, 736),
-    ("political_theory", 736, 784),
+    # "Chuyên môn, nghiệp vụ" and "Học hàm, học vị" are separate sub-columns
+    # under the "Trình độ" header; reading them as one interleaves the words.
+    ("professional_qualification", 590, 650),
+    ("academic_title", 650, 720),
+    ("political_theory", 720, 784),
     ("foreign_language", 784, 837),
     ("occupation_position", 837, 910),
     ("workplace", 910, 991),
@@ -56,6 +67,7 @@ OUTPUT_COLUMNS = [
     "residence",
     "general_education",
     "professional_qualification",
+    "academic_title",
     "political_theory",
     "foreign_language",
     "occupation_position",
@@ -227,6 +239,97 @@ def assign_column(x_center: float) -> str | None:
     return None
 
 
+def split_into_cells(words: list[Word]) -> list[list[Word]]:
+    """Split one column's words into vertical runs separated by blank space."""
+    runs: list[list[Word]] = []
+    for word in sorted(words, key=lambda item: item.y_center):
+        if runs and word.y_center - runs[-1][-1].y_center <= CELL_GAP:
+            runs[-1].append(word)
+        else:
+            runs.append([word])
+    return runs
+
+
+def group_lines(words: list[Word]) -> list[list[Word]]:
+    lines: list[list[Word]] = []
+    for word in sorted(words, key=lambda item: item.y_center):
+        if lines and word.y_center - lines[-1][-1].y_center <= 3:
+            lines[-1].append(word)
+        else:
+            lines.append([word])
+    return lines
+
+
+def lines_middle(lines: list[list[Word]]) -> float:
+    return (lines[0][0].y_center + lines[-1][-1].y_center) / 2
+
+
+def segment_run(
+    run: list[Word],
+    row_markers: list[tuple[int, float]],
+    may_continue: bool,
+) -> tuple[list[Word], list[tuple[int, list[Word]]]]:
+    """Split one column run into cells.
+
+    Cells are vertically centred on their row number, but adjacent cells can
+    touch, and a run at the top of a page may start with text continued from
+    the previous page. The run is cut into consecutive line segments so that
+    each row number it covers gets the segment best centred on it; anything
+    above the first segment is continuation text when ``may_continue``.
+
+    Returns (continued words, [(row number, words), ...]).
+    """
+    lines = group_lines(run)
+    top, bottom = lines[0][0].y_center, lines[-1][-1].y_center
+    markers = sorted(row_markers, key=lambda marker: marker[1])
+    covered = [m for m in markers if top - 5 <= m[1] <= bottom + 5]
+
+    def flat(part: list[list[Word]]) -> list[Word]:
+        return [word for line in part for word in line]
+
+    if not covered:
+        if may_continue and (not markers or bottom < markers[0][1]):
+            return run, []
+        middle = lines_middle(lines)
+        row_number, _ = min(markers, key=lambda m: abs(m[1] - middle))
+        return [], [(row_number, run)]
+
+    n, k = len(lines), len(covered)
+    if n < k:
+        # Fewer lines than rows: give each line to its nearest covered row.
+        cells: dict[int, list[Word]] = {}
+        for line in lines:
+            y = lines_middle([line])
+            row_number, _ = min(covered, key=lambda m: abs(m[1] - y))
+            cells.setdefault(row_number, []).extend(line)
+        return [], list(cells.items())
+
+    def cost(i: int, j: int, marker_y: float) -> float:
+        return abs(lines_middle(lines[i:j]) - marker_y)
+
+    # best[c][i]: minimal cost of assigning lines[i:] to covered[c:].
+    inf = float("inf")
+    best = [[inf] * (n + 1) for _ in range(k + 1)]
+    cut = [[0] * (n + 1) for _ in range(k + 1)]
+    best[k][n] = 0.0
+    for c in range(k - 1, -1, -1):
+        for i in range(n - 1, -1, -1):
+            for j in range(i + 1, n - (k - c - 1) + 1):
+                value = cost(i, j, covered[c][1]) + best[c + 1][j]
+                if value < best[c][i]:
+                    best[c][i], cut[c][i] = value, j
+
+    starts = range(0, n - k + 1) if may_continue else range(0, 1)
+    start = min(starts, key=lambda i: best[0][i])
+    cells_out: list[tuple[int, list[Word]]] = []
+    i = start
+    for c in range(k):
+        j = cut[c][i]
+        cells_out.append((covered[c][0], flat(lines[i:j])))
+        i = j
+    return flat(lines[:start]), cells_out
+
+
 def join_words(words: list[Word]) -> str:
     if not words:
         return ""
@@ -237,7 +340,10 @@ def join_words(words: list[Word]) -> str:
             lines.append([word])
         else:
             lines[-1].append(word)
-    line_texts = [" ".join(item.text for item in line) for line in lines]
+    line_texts = [
+        " ".join(item.text for item in sorted(line, key=lambda w: w.x_center))
+        for line in lines
+    ]
     return normalize_space(" ".join(line_texts))
 
 
@@ -253,6 +359,9 @@ def extract_rows(pdf_path: Path) -> list[dict[str, str | int]]:
     for page_number, page in enumerate(pages, 1):
         row_markers: list[tuple[int, float]] = []
         row_words: dict[int, dict[str, list[Word]]] = {}
+        # Vertical centres of the "TT" cell in each table header on the page.
+        # Header words sit within ~45pt of it and must not leak into rows.
+        header_centers: list[float] = []
 
         for block in page.findall(".//x:block", NS):
             lines = block.findall("x:line", NS)
@@ -269,24 +378,45 @@ def extract_rows(pdf_path: Path) -> list[dict[str, str | int]]:
                 row_markers.append((row_number, y_center))
                 row_words.setdefault(row_number, {name: [] for name, _, _ in COLUMN_SPECS})
 
-        if not row_markers:
-            continue
-
         for line in page.findall(".//x:line", NS):
             for word in read_words(line):
-                if word.x_center < 55:
+                if word.x_center < 55 and word.text == "TT":
+                    header_centers.append(word.y_center)
+
+        if not header_centers:
+            continue
+
+        table_top = max(header_centers) + HEADER_BELOW
+        column_words: dict[str, list[Word]] = {name: [] for name, _, _ in COLUMN_SPECS}
+        for line in page.findall(".//x:line", NS):
+            for word in read_words(line):
+                if word.x_center < 55 or word.y_center <= table_top:
                     continue
-                closest_row, row_center = min(
-                    row_markers,
-                    key=lambda marker: abs(marker[1] - word.y_center),
-                )
-                distance = abs(row_center - word.y_center)
-                if distance > 140:
+                # Page number printed in the footer.
+                if word.text == str(page_number) and word.y_center > 760:
                     continue
                 column = assign_column(word.x_center)
-                if column is None:
-                    continue
-                row_words[closest_row][column].append(word)
+                if column is not None:
+                    column_words[column].append(word)
+
+        # Cells are vertically centred and can be much taller than the gap to
+        # the next row, so assigning single words to the nearest row number
+        # splits tall cells. Instead group each column into vertical runs of
+        # text and cut each run into cells centred on the row numbers.
+        for column, words in column_words.items():
+            for run in split_into_cells(words):
+                may_continue = bool(rows) and (
+                    run[0].y_center - table_top <= CONTINUATION_MARGIN
+                    or not row_markers
+                )
+                continued, cells = segment_run(run, row_markers, may_continue)
+                if continued and rows:
+                    # The last row of the previous page spills onto this page.
+                    rows[-1][column] = normalize_space(
+                        f"{rows[-1][column]} {join_words(continued)}"
+                    )
+                for row_number, cell in cells:
+                    row_words[row_number][column].extend(cell)
 
         for pdf_row_number, _ in sorted(row_markers, key=lambda item: item[1]):
             source_row_number += 1
@@ -320,15 +450,18 @@ def extract_rows(pdf_path: Path) -> list[dict[str, str | int]]:
                 "electoral_unit_number": context["electoral_unit_number"],
                 "electoral_unit_description": context["electoral_unit_description"],
             }
-            record["raw_text"] = normalize_space(
-                " | ".join(
-                    str(record[column])
-                    for column, _, _ in COLUMN_SPECS
-                    if str(record[column]).strip()
-                )
-            )
             record["source_data"] = json.dumps(raw_payload, ensure_ascii=False)
             rows.append(record)
+
+    # Built after all pages, since rows can continue onto the next page.
+    for record in rows:
+        record["raw_text"] = normalize_space(
+            " | ".join(
+                str(record[column])
+                for column, _, _ in COLUMN_SPECS
+                if str(record[column]).strip()
+            )
+        )
 
     return rows
 

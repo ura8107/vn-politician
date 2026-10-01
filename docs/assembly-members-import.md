@@ -33,6 +33,17 @@ What this does:
 - Rebuilds one deputy per CSV row.
 - Stores province and electoral unit information with every row.
 - Adds `full_name_ascii` for easier search later.
+- Skips the repeated table header on every page and the page-number footer.
+- Groups each column into vertically contiguous cells and assigns them to rows
+  by centring on the row number (cells are vertically centred in the PDF), so
+  tall cells are not split between neighbouring rows.
+- Appends text continued at the top of the next page (including pages with no
+  new row) to the last row of the previous page.
+- Splits "Chuyên môn, nghiệp vụ" (`professional_qualification`) and
+  "Học hàm, học vị" (`academic_title`) into separate columns.
+
+`scripts/build_d1_seed.py` keeps member IDs stable across re-extractions using
+`data/import/member_ids.csv`, so `/members/<id>` URLs do not change.
 
 ## 2. Review the generated CSV
 

@@ -1,19 +1,14 @@
 import Link from "next/link";
+import { DesktopNav, MobileNav } from "@/components/site-nav";
 import { ThemeSwitcher } from "@/components/theme-switcher";
-
-const NAV_ITEMS = [
-  { href: "/", label: "Home" },
-  { href: "/members", label: "Members" },
-  { href: "/members/json", label: "Data (JSON)" },
-];
 
 export function SiteHeader() {
   return (
-    <header className="sticky top-0 z-20 border-b border-black/10 bg-[#fbf8ef]/85 backdrop-blur">
-      <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-6">
+    <header className="sticky top-0 z-20 border-b border-border bg-background/85 backdrop-blur">
+      <div className="relative mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4 sm:px-6">
         <div className="flex items-center gap-6">
           <Link href="/" className="flex items-center gap-2">
-            <span className="grid h-8 w-8 place-items-center rounded-full bg-emerald-950 text-xs font-bold text-emerald-50">
+            <span className="grid h-8 w-8 place-items-center rounded-full bg-emerald-950 text-xs font-bold text-emerald-50 dark:ring-1 dark:ring-emerald-700">
               NA
             </span>
             <span className="text-sm font-semibold leading-tight">
@@ -23,20 +18,11 @@ export function SiteHeader() {
               </span>
             </span>
           </Link>
-          <nav className="hidden items-center gap-5 text-sm md:flex">
-            {NAV_ITEMS.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                className="text-muted-foreground transition-colors hover:text-foreground"
-              >
-                {item.label}
-              </Link>
-            ))}
-          </nav>
+          <DesktopNav />
         </div>
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-1">
           <ThemeSwitcher />
+          <MobileNav />
         </div>
       </div>
     </header>
