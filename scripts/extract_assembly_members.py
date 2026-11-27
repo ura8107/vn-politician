@@ -91,10 +91,36 @@ class Word:
     y_min: float
 
 
+# Lowercase fragments produced when narrow PDF columns wrap a single word
+# mid-syllable (e.g. "Phườ" + "ng", "Quản" + "g", "Bunga" + "ri"). None of
+# these can stand alone as a Vietnamese word.
+WRAPPED_FRAGMENT_RE = re.compile(
+    r"^(?:ng|nh|ch|ri|g|n|t|c|m|p|h)(?:[,.;:)]|$)"
+)
+ACADEMIC_TITLE_NORMALIZATIONS = {
+    "Phó giáo sư, Tiến sĩ": "Phó Giáo sư, Tiến sĩ",
+}
+
+
 def normalize_space(value: str) -> str:
     value = value.replace("\u00a0", " ")
     value = re.sub(r"\s+", " ", value)
     return value.strip()
+
+
+def clean_cell_text(value: str, column: str | None = None) -> str:
+    text = normalize_space(value)
+    if not text:
+        return ""
+    # Remove stray spaces before punctuation introduced by PDF layout splits.
+    text = re.sub(r"\s+([,;:.])", r"\1", text)
+    # Rejoin year ranges broken at a hyphen, e.g. "2021- 2026" -> "2021-2026".
+    text = re.sub(r"(\d{4})-\s+(\d{4})", r"\1-\2", text)
+    # Rejoin years split across a semicolon/line break, e.g. ";2 021-" -> "; 2021-".
+    text = re.sub(r";\s*(\d)\s+(\d{3})-", r"; \1\2-", text)
+    if column == "academic_title":
+        text = ACADEMIC_TITLE_NORMALIZATIONS.get(text, text)
+    return text
 
 
 def make_ascii(value: str) -> str:
@@ -330,7 +356,30 @@ def segment_run(
     return flat(lines[:start]), cells_out
 
 
-def join_words(words: list[Word]) -> str:
+def join_line_texts(line_texts: list[str]) -> str:
+    if not line_texts:
+        return ""
+    result = line_texts[0]
+    for nxt in line_texts[1:]:
+        if not nxt:
+            continue
+        first_token = nxt.split(" ", 1)[0]
+        if (
+            result
+            and result[-1].isalpha()
+            and WRAPPED_FRAGMENT_RE.match(first_token)
+        ):
+            result += nxt
+        elif result.endswith("-") and nxt[0].isdigit():
+            result += nxt
+        elif re.search(r";\d$", result) and re.match(r"^\d{3}-", nxt):
+            result = result[:-1] + " " + result[-1] + nxt
+        else:
+            result += " " + nxt
+    return normalize_space(result)
+
+
+def join_words(words: list[Word], column: str | None = None) -> str:
     if not words:
         return ""
     words = sorted(words, key=lambda item: (round(item.y_center, 1), item.x_center))
@@ -344,7 +393,7 @@ def join_words(words: list[Word]) -> str:
         " ".join(item.text for item in sorted(line, key=lambda w: w.x_center))
         for line in lines
     ]
-    return normalize_space(" ".join(line_texts))
+    return clean_cell_text(join_line_texts(line_texts), column)
 
 
 def extract_rows(pdf_path: Path) -> list[dict[str, str | int]]:
@@ -412,8 +461,9 @@ def extract_rows(pdf_path: Path) -> list[dict[str, str | int]]:
                 continued, cells = segment_run(run, row_markers, may_continue)
                 if continued and rows:
                     # The last row of the previous page spills onto this page.
-                    rows[-1][column] = normalize_space(
-                        f"{rows[-1][column]} {join_words(continued)}"
+                    rows[-1][column] = clean_cell_text(
+                        join_line_texts([str(rows[-1][column]), join_words(continued, column)]),
+                        column,
                     )
                 for row_number, cell in cells:
                     row_words[row_number][column].extend(cell)
@@ -428,14 +478,18 @@ def extract_rows(pdf_path: Path) -> list[dict[str, str | int]]:
                 "province_code": context["province_code"] or "",
                 "province_name": context["province_name"] or "",
                 "electoral_unit_number": context["electoral_unit_number"] or "",
-                "electoral_unit_description": context["electoral_unit_description"] or "",
+                "electoral_unit_description": clean_cell_text(
+                    str(context["electoral_unit_description"] or "")
+                ),
                 "notes": "",
                 "term_number": 16,
                 "term_label": "Vietnam National Assembly Term 16",
             }
 
             for column_name, _, _ in COLUMN_SPECS:
-                record[column_name] = join_words(row_words[pdf_row_number][column_name])
+                record[column_name] = join_words(
+                    row_words[pdf_row_number][column_name], column_name
+                )
 
             record["full_name_ascii"] = make_ascii(str(record["full_name"]))
 

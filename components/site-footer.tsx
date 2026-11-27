@@ -24,28 +24,32 @@ export function SiteFooter() {
           </p>
           <ul className="mt-3 space-y-2 text-sm">
             <li>
-              <Link
+              <a
                 href={SOURCE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
                 className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
               >
-                Official list (PDF)
-              </Link>
+                Official list (PDF) ↗
+              </a>
             </li>
             <li>
               <Link
                 href="/members/json"
                 className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
               >
-                Browse raw JSON
+                Open data (JSON / CSV)
               </Link>
             </li>
             <li>
-              <Link
+              <a
                 href="https://github.com/ura8107/vn-politician"
+                target="_blank"
+                rel="noopener noreferrer"
                 className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
               >
-                GitHub repository
-              </Link>
+                GitHub repository ↗
+              </a>
             </li>
           </ul>
         </div>

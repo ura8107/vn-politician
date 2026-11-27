@@ -1,5 +1,5 @@
-import { getDB } from "@/lib/d1";
 import { Input } from "@/components/ui/input";
+import { getHomeStats } from "@/lib/members-data";
 import Link from "next/link";
 
 export const dynamic = "force-dynamic";
@@ -8,48 +8,28 @@ const FEATURES = [
   {
     title: "Search the database",
     description:
-      "Find any of the 500 elected deputies by name, province, electoral unit, or occupation. Sort and filter to narrow the list.",
+      "Find any of the 500 elected deputies by name, province, constituency ward/district, or occupation. Filter by gender, age, incumbency, and more.",
     href: "/members",
     label: "Browse members",
   },
   {
     title: "View full profiles",
     description:
-      "Each deputy has a dedicated page with their province, electoral unit, biography fields, education, and occupation from the official list.",
+      "Each deputy has a dedicated page with their province, electoral unit coverage, biography fields, education, and occupation from the official list.",
     href: "/members",
     label: "Open a profile",
   },
   {
-    title: "Access raw data",
+    title: "Access open data",
     description:
-      "The complete dataset is available as JSON for developers, researchers, and journalists working with the official records.",
+      "Download the complete or filtered dataset as JSON or CSV for developers, researchers, and journalists working with the official records.",
     href: "/members/json",
-    label: "View JSON",
+    label: "JSON & CSV API",
   },
 ];
 
-async function getStats() {
-  const fallback = { total: 500, provinces: 34, sources: 1 };
-  try {
-    const db = await getDB();
-    const row = await db
-      .prepare(
-        "SELECT COUNT(*) AS total, COUNT(DISTINCT province_name) AS provinces FROM assembly_members",
-      )
-      .first<{ total: number; provinces: number }>();
-    if (!row || !row.total) return fallback;
-    return {
-      total: row.total,
-      provinces: row.provinces,
-      sources: 1,
-    };
-  } catch {
-    return fallback;
-  }
-}
-
 export default async function Home() {
-  const stats = await getStats();
+  const stats = await getHomeStats();
 
   return (
     <main className="page-surface min-h-screen">
